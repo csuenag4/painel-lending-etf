@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ETFs como garantia</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23173f3a'/><path d='M7 21l6-7 5 4 7-9' fill='none' stroke='%23f2efe6' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<div id="entrada" class="entrada" hidden>
+  <form id="formSenha">
+    <h1>ETFs como garantia</h1>
+    <label for="senha">Senha do painel</label>
+    <input id="senha" type="password" autocomplete="current-password" required>
+    <label class="marca"><input id="lembrar" type="checkbox" checked> Lembrar neste aparelho</label>
+    <button class="forte">Entrar</button>
+    <p id="erroSenha" class="erro" role="alert"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+<header>
+  <div>
+    <h1>ETFs como garantia</h1>
+    <p id="status" class="suave" aria-live="polite">Carregando…</p>
+  </div>
+  <div class="acoes">
+    <button id="btAtualizar">Atualizar</button>
+    <button id="btCarteira">Carteiras</button>
+    <button id="btTema" aria-label="Trocar entre tema claro e escuro">Tema</button>
+  </div>
+</header>
+<p id="aviso" class="aviso" hidden role="status"></p>
+
+<section id="resumo" class="resumo" aria-label="Resumo"></section>
+
+<nav class="abas" role="tablist" aria-label="Seções">
+  <button role="tab" id="t-mercados" data-aba="mercados" aria-controls="mercados" aria-selected="true">Mercados</button>
+  <button role="tab" id="t-simulador" data-aba="simulador" aria-controls="simulador" aria-selected="false">Simulador</button>
+  <button role="tab" id="t-posicao" data-aba="posicao" aria-controls="posicao" aria-selected="false">Minha posição</button>
+  <button role="tab" id="t-radar" data-aba="radar" aria-controls="radar" aria-selected="false">Radar</button>
+  <button role="tab" id="t-ajuda" data-aba="ajuda" aria-controls="ajuda" aria-selected="false">Como ler</button>
+</nav>
+
+<main>
+<section id="mercados" role="tabpanel" aria-labelledby="t-mercados">
+  <div class="filtros">
+    <div class="seg" role="group" aria-label="Tipo de garantia">
+      <button data-tipo="ETF" aria-pressed="true">ETFs</button><button data-tipo="Ação" aria-pressed="false">Ações</button><button data-tipo="" aria-pressed="false">Tudo</button>
+    </div>
+    <label>Rede<select id="fRede"><option value="">Todas</option></select></label>
+    <label>Protocolo<select id="fProt"><option value="">Todos</option></select></label>
+    <label>Ordenar<select id="fOrdem">
+      <option value="livre">Mais dinheiro livre</option><option value="taxa">Menor taxa</option><option value="ltv">Maior limite</option><option value="garantia">Mais garantia depositada</option></select></label>
+    <label>Buscar<input id="fBusca" type="search" placeholder="SPY, QQQ…"></label>
+    <label class="marca"><input id="fVetados" type="checkbox" checked> Mostrar vetados ao Brasil</label>
+  </div>
+  <p id="conta" class="suave"></p>
+  <div id="lista"></div>
+</section>
+
+<section id="simulador" role="tabpanel" aria-labelledby="t-simulador" hidden>
+  <div class="sim">
+    <form id="formSim" onsubmit="return false">
+      <label>Mercado<select id="sMercado"></select></label>
+      <label>Garantia em dólar<input id="sGarantia" type="number" inputmode="decimal" min="0" step="100" value="10000"></label>
+      <label>Dívida em dólar<input id="sDivida" type="number" inputmode="decimal" min="0" step="100" value="3000"></label>
+      <label>Dívida sobre a garantia: <output id="sPct"></output><input id="sFaixa" type="range" min="0" max="90" step="1" value="30"></label>
+    </form>
+    <div id="sSaida" aria-live="polite"></div>
+  </div>
+  <div id="sOutros"></div>
+</section>
+
+<section id="posicao" role="tabpanel" aria-labelledby="t-posicao" hidden></section>
+<section id="radar" role="tabpanel" aria-labelledby="t-radar" hidden></section>
+
+<section id="ajuda" role="tabpanel" aria-labelledby="t-ajuda" hidden class="texto">
+  <h2>Taxa ao ano</h2>
+  <p>É o que você paga pela dívida, já com juros compostos. Ela muda conforme o uso do mercado. Na Lista, parte pode voltar em token LISTA, e esse incentivo aparece separado porque pode acabar.</p>
+  <h2>Livre para tomar</h2>
+  <p>Quanto dá para pegar emprestado agora. Se a sua dívida for grande perto desse valor, a taxa sobe para todos, inclusive para você.</p>
+  <h2>Uso</h2>
+  <p>Parte do dinheiro que já está emprestada. Perto de 90% a taxa costuma disparar, e quem emprestou pode ter dificuldade para sacar.</p>
+  <h2>Limite e liquidação</h2>
+  <p>O limite é o máximo de dívida ao abrir. A liquidação é o ponto em que o protocolo vende sua garantia. Na Morpho, na Lista e na Aave os dois são o mesmo número, então tomar o máximo já é começar na beirada.</p>
+  <h2>Fim de semana</h2>
+  <p>A bolsa fecha e o preço de referência para, mas os juros continuam. Uma notícia ruim no sábado só aparece na reabertura, e de uma vez.</p>
+  <h2>Acesso no Brasil</h2>
+  <p>Os selos refletem o que os emissores publicavam em 24/12/2026. Confira os termos antes de usar, porque mudam sem aviso.</p>
+  <h2>O que fica de fora</h2>
+  <p>O painel lê direto Morpho, Lista, Jupiter Lend, Kamino, Aave V4 e Fluid. Outros protocolos aparecem no Radar, quando o DefiLlama os lista. O DefiLlama só mostra mercados acima de US$ 10 mil.</p>
+  <p class="suave">Painel informativo, sem recomendação de investimento. Ele só lê dados públicos e nunca pede assinatura, chave ou frase de recuperação.</p>
+</section>
+</main>
+</div>
+
+<dialog id="dlg">
+  <form id="formCarteira" method="dialog">
+    <h2>Carteiras acompanhadas</h2>
+    <p class="suave">Cole só o endereço público, um por linha. Aceita EVM (0x…) e Solana. Nunca cole chave privada nem frase de recuperação.</p>
+    <label for="cEnderecos">Endereços</label>
+    <textarea id="cEnderecos" rows="4" spellcheck="false" autocomplete="off"></textarea>
+    <p id="cErro" class="erro" role="alert"></p>
+    <div class="acoes"><button type="button" id="cFechar">Cancelar</button><button type="button" id="cSalvar" class="forte">Salvar</button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

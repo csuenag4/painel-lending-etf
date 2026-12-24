@@ -1,0 +1,37 @@
+PAINEL ETFs COMO GARANTIA
+
+O que mostra
+Mercados onde ETFs e ações tokenizadas servem de garantia para tomar dólar:
+Morpho, Lista, Jupiter Lend, Kamino, Aave V4 e Fluid.
+
+PUBLICAR PELA PRIMEIRA VEZ
+1. No GitHub, crie um repositório privado chamado painel-lending-etf.
+2. Clique em "uploading an existing file".
+3. Abra a pasta extraída deste zip, selecione TUDO que está dentro dela e
+   arraste para a página. Arraste o conteúdo, e não a pasta inteira.
+4. Clique em "Commit changes".
+5. No Netlify: Add new project > Import an existing project > GitHub >
+   painel-lending-etf. Não mude nada nas opções de build.
+6. Antes de publicar, em Environment variables, crie:
+      Key:   PAINEL_SENHA
+      Value: a senha que você quiser
+   Marque "Contains secret values".
+7. Clique em Deploy.
+8. Abra o site e entre com a senha. A primeira leitura leva uns 20 segundos.
+9. Em "Carteiras", cole só o endereço público da carteira.
+
+Se esquecer a variável, crie depois em Project configuration > Environment
+variables e publique de novo em Deploys > Trigger deploy.
+
+ATUALIZAR DEPOIS
+Extraia o zip novo e suba tudo de uma vez, igual ao passo 3.
+
+COMO FUNCIONA
+- Ao abrir, busca dados novos se os gravados tiverem mais de 10 minutos.
+- Às 9h20 e às 21h20 roda sozinho, grava a foto do dia e procura mercados novos.
+- Se um protocolo cair, o painel mostra o último dado bom e avisa.
+- Só lê dados públicos. Nunca pede assinatura, chave ou frase de recuperação.
+
+OPCIONAL
+JUPITER_API_KEY: chave gratuita de developers.jup.ag/portal. Só é necessária
+se a Jupiter um dia fechar o acesso sem chave.
