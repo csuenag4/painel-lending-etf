@@ -110,6 +110,7 @@ export async function morpho({ cache, profunda = false }) {
     const preco = x.preco ? Number(x.preco) / 10 ** (36 + d.d - g.d) : null;
     const garantia = x.h ? inteiro(x.h.total_collateral_assets, g.d) : null;
     mercados.push(linha({
+      ende: m.collateral_token, casas: g.d, dende: m.loan_token, dcasas: d.d,
       id: `morpho:${id}`, protocolo: "Morpho", rede: REDES_MORPHO[m.chain_id] || `Rede ${m.chain_id}`, ...t, token: g.s, nome: g.n, dividaToken: d.s,
       taxa: taxaMorpho(x.e.rate_at_target_per_second_wad, uso), ltvMax: lltv, ltvLiq: lltv, penalidade: penalidadeMorpho(lltv),
       garantiaUsd: garantia !== null && preco ? garantia * preco : null, dividaUsd: divida, livreUsd: Math.max(0, oferta - divida), uso, preco,
@@ -121,9 +122,55 @@ export async function morpho({ cache, profunda = false }) {
   return mercados;
 }
 
+/* ---------- Leitura de contratos (Lista) ---------- */
+export const MOOLAH = {
+  robinhood: { contrato: "0xE4153Eb04417bE05b8d6B2222E4Cdd8AE674ee76", rpc: "https://rpc.mainnet.chain.robinhood.com", divida: 6 },
+  bsc: { contrato: "0x8F73b65B4caAf64FBA2aF91cC5D4a2A1318E5D8C", rpc: "https://bsc-dataseed.bnbchain.org", divida: 18 },
+};
+// chamadas: [{ para, dados }]. Devolve os resultados na mesma ordem.
+export async function lerContratos(rpc, chamadas) {
+  const saida = [];
+  for (let i = 0; i < chamadas.length; i += 40) {
+    const parte = chamadas.slice(i, i + 40);
+    const r = await buscar(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(parte.map((c, id) => ({ jsonrpc: "2.0", id, method: "eth_call", params: [{ to: c.para, data: c.dados }, "latest"] }))) });
+    const l = Array.isArray(r) ? r : [r];
+    const falha = l.find((x) => x.error);
+    if (falha) throw new Error(`contrato da Lista: ${falha.error.message}`);
+    saida.push(...parte.map((_, k) => l.find((x) => x.id === k)?.result));
+  }
+  return saida;
+}
+// A API da Lista não informa a garantia. O saldo do token no contrato é a garantia depositada nele.
+async function garantiasLista(mercados, cache) {
+  cache.listaTokens ||= {}; cache.listaDivida ||= {};
+  const faltam = mercados.filter((m) => !cache.listaTokens[m.id] || !cache.listaDivida[m.id]).slice(0, 60);
+  const r = await emLotes(faltam, 8, (m) => buscar(`https://api.lista.org/api/moolah/market/${m.id.split(":")[2]}`));
+  const ende = (x) => /^0x[0-9a-fA-F]{40}$/.test(x || "");
+  r.forEach((x, i) => { const d = x?.data || {}; if (ende(d.collateralToken)) cache.listaTokens[faltam[i].id] = d.collateralToken.toLowerCase(); if (ende(d.loanToken)) cache.listaDivida[faltam[i].id] = d.loanToken.toLowerCase(); });
+  for (const [rede, c] of Object.entries(MOOLAH)) {
+    const grupos = {};
+    for (const m of mercados) if (m.id.startsWith(`lista:${rede}:`) && cache.listaTokens[m.id]) (grupos[cache.listaTokens[m.id]] ||= []).push(m);
+    const tokens = Object.keys(grupos);
+    if (!tokens.length) continue;
+    try {
+      const dono = c.contrato.slice(2).toLowerCase().padStart(64, "0");
+      const r = await lerContratos(c.rpc, tokens.flatMap((t) => [{ para: t, dados: "0x70a08231" + dono }, { para: t, dados: "0x313ce567" }]));
+      const cheio = (x) => /^0x[0-9a-fA-F]{64}$/.test(x || "");
+      tokens.forEach((t, i) => {
+        const [saldo, casas] = [r[2 * i], r[2 * i + 1]];
+        if (!cheio(saldo) || !cheio(casas)) return;
+        const qtd = Number(BigInt(saldo)) / 10 ** Number(BigInt(casas));
+        for (const m of grupos[t]) Object.assign(m, { ende: t, casas: Number(BigInt(casas)), dende: cache.listaDivida[m.id], dcasas: c.divida });
+        // Com mais de um mercado para o mesmo token, o contrato não separa: só guarda a soma.
+        for (const m of grupos[t]) if (grupos[t].length === 1) m.garantiaQtd = qtd; else { m.garantiaJuntaQtd = qtd; m.garantiaJuntaN = grupos[t].length; }
+      });
+    } catch (e) { console.log(`Garantia da Lista (${rede}):`, e.message); }
+  }
+}
+
 /* ---------- Lista Lending ---------- */
 const REDES_LISTA = { bsc: "BNB Chain", robinhood: "Robinhood Chain", ethereum: "Ethereum" };
-export async function lista() {
+export async function lista({ cache }) {
   const itens = [];
   for (const redes of ["robinhood,ethereum", "bsc"]) {
     for (let p = 1; p <= 5; p++) {
@@ -135,7 +182,7 @@ export async function lista() {
     }
   }
   const vistos = new Set();
-  return itens.flatMap((m) => {
+  const mercados = itens.flatMap((m) => {
     const rede = REDES_LISTA[m.chain] || m.chain;
     const t = reconhecer(m.collateral, "", { fonte: "lista", zona: m.zone, rede });
     if (!t || !ehDolar(m.loan) || vistos.has(m.id) || Number(m.termType) === 1) return [];
@@ -144,11 +191,13 @@ export async function lista() {
     return [linha({
       id: `lista:${m.chain}:${m.id}`, protocolo: "Lista", rede, ...t, token: m.collateral, nome: "", dividaToken: m.loan,
       taxa: num(m.rate), incentivo: inc > 0 ? inc : null, ltvMax: lltv, ltvLiq: lltv,
-      dividaUsd: divida, livreUsd: num(m.liquidityUsd), uso: num(m.utilization),
+      dividaUsd: divida, livreUsd: num(m.liquidityUsd), uso: num(m.utilization), cofres: Array.isArray(m.vaults) ? m.vaults.length : null,
       obs: inc > 0 ? "O incentivo é pago em token LISTA e pode acabar." : null,
       link: `https://lista.org/lending/market/${m.chain}/${m.id}`,
     })];
   });
+  await garantiasLista(mercados, cache);
+  return mercados;
 }
 
 /* ---------- Jupiter Lend (Solana) ---------- */
@@ -164,6 +213,7 @@ export async function jupiter() {
     const pg = num(g.price), pd = num(d.price) ?? 1;
     const divida = inteiro(x.totalBorrow, d.decimals) * pd, limite = inteiro(x.borrowLimit, d.decimals) * pd;
     return [linha({
+      ende: g.address, casas: g.decimals,
       id: `jupiter:${x.id}`, protocolo: "Jupiter Lend", rede: "Solana", ...t, token: g.uiSymbol || g.symbol, nome: g.name || "", dividaToken: d.uiSymbol || d.symbol,
       taxa: num(x.borrowRate) / 1e4, ltvMax: num(x.collateralFactor) / 1e3, ltvLiq: num(x.liquidationThreshold) / 1e3, penalidade: num(x.liquidationPenalty) / 1e4,
       garantiaUsd: pg ? inteiro(x.totalSupply, g.decimals) * pg : null, dividaUsd: divida, livreUsd: inteiro(x.borrowable, d.decimals) * pd,
@@ -208,6 +258,8 @@ export async function kamino({ cache, profunda = false }) {
   return saida.map(({ m, x, t, d }) => {
     const oferta = num(d.totalSupplyUsd), divida = num(d.totalBorrowUsd), l = cache.kaminoLiq[x.reserve];
     return linha({
+      ende: x.liquidityTokenMint, casas: 8,
+      emprestadaUsd: num(x.totalBorrowUsd),
       id: `kamino:${m.lendingMarket}:${x.reserve}`, protocolo: "Kamino", rede: "Solana", ...t, token: x.liquidityToken, nome: m.name, dividaToken: d.liquidityToken, reservaDivida: d.reserve,
       taxa: num(d.borrowApy), ltvMax: num(x.maxLtv), ltvLiq: l?.liq ?? null, penalidade: l?.pen ?? null,
       garantiaUsd: num(x.totalSupplyUsd), dividaUsd: null, livreUsd: Math.max(0, oferta - divida), uso: oferta > 0 ? divida / oferta : null,
@@ -233,7 +285,7 @@ export async function aave() {
       id canBorrow canUseAsCollateral chain { chainId name } spoke { name address }
       summary { supplied { amount { value } exchange(currency: USD) { value } } borrowed { exchange(currency: USD) { value } } borrowable { exchange(currency: USD) { value } } borrowApy { normalized } }
       settings { collateralFactor { normalized } maxLiquidationBonus { normalized } }
-      status { frozen paused active } asset { underlying { address info { symbol name categories } } } } }`,
+      status { frozen paused active } asset { underlying { address info { symbol name decimals categories } } } } }`,
     { request: { query: { chainIds: redes.map((c) => c.chainId) } } }
   );
   const grupos = {};
@@ -251,6 +303,7 @@ export async function aave() {
       if (!cf) continue;
       const divida = v(d, "borrowed"), livre = v(d, "borrowable");
       saida.push(linha({
+        ende: r.asset.underlying.address, casas: i.decimals, dende: d.asset.underlying.address, dcasas: d.asset.underlying.info.decimals,
         id: `aave:${r.chain.chainId}:${r.spoke.address}:${r.asset.underlying.address}`, protocolo: "Aave V4", rede: r.chain.name, ...t, token: i.symbol, nome: i.name, dividaToken: d.asset.underlying.info.symbol,
         taxa: num(d.summary.borrowApy.normalized) / 100, ltvMax: cf, ltvLiq: cf, penalidade: num(r.settings.maxLiquidationBonus.normalized) / 100,
         garantiaUsd: v(r, "supplied"), dividaUsd: null, livreUsd: livre, uso: divida + livre > 0 ? divida / (divida + livre) : null,
@@ -280,6 +333,7 @@ export async function fluid() {
       const pg = num(g.price), pd = num(d.price) ?? 1;
       const divida = inteiro(v.totalBorrow, d.decimals) * pd, limite = inteiro(v.borrowLimit, d.decimals) * pd, livre = inteiro(v.borrowable, d.decimals) * pd;
       saida.push(linha({
+        ende: g.address, casas: g.decimals, dende: d.address, dcasas: d.decimals,
         id: `fluid:${ids[i]}:${v.id}`, protocolo: "Fluid", rede: REDES_FLUID[ids[i]], ...t, token: g.symbol, nome: g.name, dividaToken: d.symbol,
         taxa: num(v.borrowRate?.vault?.rate) / 1e4, ltvMax: num(v.collateralFactor) / 1e4, ltvLiq: num(v.liquidationThreshold) / 1e4, penalidade: num(v.liquidationPenalty) / 1e4,
         garantiaUsd: pg ? inteiro(v.totalSupply, g.decimals) * pg : null, dividaUsd: divida, livreUsd: livre, uso: limite > 0 ? divida / limite : null, preco: pg, pool: "compartilhado",

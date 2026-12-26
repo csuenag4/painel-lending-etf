@@ -29,6 +29,8 @@ Extraia o zip novo e suba tudo de uma vez, igual ao passo 3.
 COMO FUNCIONA
 - Ao abrir, busca dados novos se os gravados tiverem mais de 10 minutos.
 - Às 9h20 e às 21h20 roda sozinho, grava a foto do dia e procura mercados novos.
+- Às 9h40 e às 21h40 mede o risco: simula vender a garantia, lê a concentração
+  da dívida na Morpho e procura incidentes novos no DefiLlama.
 - Se um protocolo cair, o painel mostra o último dado bom e avisa.
 - Só lê dados públicos. Nunca pede assinatura, chave ou frase de recuperação.
 

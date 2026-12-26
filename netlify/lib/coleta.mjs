@@ -30,6 +30,7 @@ export async function coletar({ profunda = false } = {}) {
     }
   });
   completarPrecos(mercados);
+  mercados.forEach(calcularTvl);
   const dados = { em: agora, fontes, mercados, pendentes: cache.pendentes || 0 };
   if (Object.values(fontes).some((f) => f.ok)) {
     await Promise.all([gravar("mercados", dados), gravar("cache", cache)]);
@@ -48,6 +49,15 @@ export function completarPrecos(mercados) {
     m.preco = l[Math.floor(l.length / 2)];
     m.precoEstimado = true;
   }
+}
+
+// TVL: em mercado isolado, garantia depositada mais o dinheiro ainda livre (o emprestado já saiu).
+// Em pool comum, só a garantia, porque o dinheiro livre é o mesmo para várias garantias e contaria em dobro.
+export const somarTvl = (pool, garantia, livre) => (garantia === null || garantia === undefined ? null : pool === "isolado" ? garantia + (livre || 0) : garantia);
+export function calcularTvl(m) {
+  if (m.preco > 0 && m.garantiaQtd !== undefined) m.garantiaUsd = m.garantiaQtd * m.preco;
+  if (m.preco > 0 && m.garantiaJuntaQtd !== undefined) m.garantiaJuntaUsd = m.garantiaJuntaQtd * m.preco;
+  m.tvlUsd = somarTvl(m.pool, m.garantiaUsd, m.livreUsd);
 }
 
 export async function radar(dados) {
@@ -87,6 +97,9 @@ export async function radar(dados) {
   await gravar("radar", base);
 }
 
+// Liga cada cofre da Jupiter ("SPYx/USDC") ao histórico dele no DefiLlama.
+export const poolsJupiter = (l) => Object.fromEntries((l || []).filter((p) => p.project === "jupiter-lend" && p.poolMeta?.includes("/")).map((p) => [p.poolMeta.toLowerCase(), p.pool]));
+
 // Procura ETFs tokenizados em protocolos que o painel ainda não lê direto.
 const JA_LIDOS = /^(morpho|lista-lending|jupiter-lend|kamino-lend|aave-v4|fluid-lending)/i;
 export async function radarOutros() {
@@ -94,6 +107,7 @@ export async function radarOutros() {
   const base = await ler("radar", { conhecidos: null, eventos: [], outros: {} });
   const primeira = !base.outrosEm;
   const agora = new Date().toISOString();
+  await gravar("llama", poolsJupiter(r.data));
   const outros = {};
   for (const p of r.data || []) {
     if (p.exposure !== "single" || JA_LIDOS.test(p.project)) continue;

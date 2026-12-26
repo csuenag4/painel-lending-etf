@@ -22,6 +22,10 @@ const ACESSO = { livre: "Sem veto ao Brasil", condicional: "Só qualificado", ve
 
 let senha = guarda.ler("senha") || "", D = null, tipo = "ETF", aberto = null;
 const hist = {};
+const NOTA = { menos: ["Menos sinais de risco", "livre"], medio: ["Risco médio", "condicional"], maior: ["Risco maior", "vetado"], incompleto: ["Falta medir", ""] };
+const SINAL = { ok: ["Bom", "livre"], atencao: ["Atenção", "condicional"], alto: ["Alerta", "vetado"], sem: ["Sem medição", ""], nd: ["Não publicado", ""], cedo: ["Cedo ainda", ""] };
+const seloNota = (m) => { const [t, c] = NOTA[m.risco?.nota] || NOTA.incompleto; return `<span class="selo ${c}">${t}</span>`; };
+const seloSinal = (n) => { const [t, c] = SINAL[n] || SINAL.sem; return `<span class="selo ${c}">${t}</span>`; };
 
 async function api(rota, opcoes = {}) {
   let r;
@@ -48,8 +52,26 @@ async function carregar(forcar = false) {
     $("#entrada").hidden = true; $("#app").hidden = false;
     pintar();
     if (!forcar && D.velho) return await carregar(true);
+    medirRisco();
   } catch (e) { if (!$("#app").hidden) avisar(e.message); else $("#erroSenha").textContent = e.message; }
   finally { b.disabled = false; b.textContent = "Atualizar"; }
+}
+// Mede o que falta em segundo plano, em até 6 rodadas, sem travar a tela.
+let medindo = false;
+async function medirRisco() {
+  if (medindo || !D.riscoPendente) return;
+  medindo = true;
+  let antes = D.riscoPendente;
+  try {
+    for (let i = 0; i < 6 && D.riscoPendente; i++) {
+      $("#medindo").textContent = `Medindo o risco de ${D.riscoPendente} ${D.riscoPendente === 1 ? "item" : "itens"}. Pode continuar usando.`;
+      await api("risco");
+      D = await api("mercados"); pintar();
+      if (D.riscoPendente >= antes) break;
+      antes = D.riscoPendente;
+    }
+  } catch (e) { console.warn(e.message); }
+  finally { medindo = false; $("#medindo").textContent = ""; }
 }
 function avisar(t) { const a = $("#aviso"); a.textContent = t || ""; a.hidden = !t; }
 
@@ -68,38 +90,42 @@ function pintar() {
   $("#status").textContent = D.em ? `Atualizado em ${quando(D.em)} (Brasília). ${D.mercados.length} mercados lidos.` : "Primeira leitura em andamento. Pode levar uns 20 segundos.";
   avisar(falhas.length ? `Sem resposta agora: ${falhas.map(([n, f]) => `${n} (${f.em ? `dado de ${quando(f.em)}` : "ainda sem dados"})`).join(", ")}.` : "");
   const uteis = D.mercados.filter((m) => m.tipo === "ETF" && nivel(m) === "livre" && m.livreUsd >= 10000);
-  const barato = [...uteis].sort((a, b) => a.taxa - b.taxa)[0], fundo = [...uteis].sort((a, b) => b.livreUsd - a.livreUsd)[0];
-  const [pt, px] = pregao();
+  const barato = [...uteis].sort((a, b) => a.taxa - b.taxa)[0];
+  const comTvl = D.mercados.filter((m) => m.tipo === "ETF" && m.tvlUsd > 0).sort((a, b) => b.tvlUsd - a.tvlUsd), semTvl = D.mercados.filter((m) => m.tipo === "ETF" && (m.tvlUsd === null || m.tvlUsd === undefined)).length, soma = comTvl.reduce((s, m) => s + m.tvlUsd, 0), maior = comTvl[0];
+  const [pt, px] = pregao(), etfs = D.mercados.filter((m) => m.tipo === "ETF"), conta1 = (n) => etfs.filter((m) => (m.risco?.nota || "incompleto") === n).length;
   $("#resumo").innerHTML =
     (barato ? `<div><span>Menor taxa em ETF</span><b>${pct(barato.taxa)} ao ano</b><span>${esc(barato.token)} na ${esc(barato.protocolo)}, ${esc(barato.rede)}</span></div>` : "") +
-    (fundo ? `<div><span>Mais dinheiro livre em ETF</span><b>${usd(fundo.livreUsd)}</b><span>${esc(fundo.token)} na ${esc(fundo.protocolo)}, ${esc(fundo.rede)}</span></div>` : "") +
+    `<div><span>ETFs com menos sinais de risco</span><b>${conta1("menos")} de ${etfs.length}</b><span>${conta1("medio")} com risco médio, ${conta1("maior")} com risco maior${conta1("incompleto") ? `, ${conta1("incompleto")} sem medição completa` : ""}</span></div>` +
+    (soma > 0 ? `<div><span>TVL somado em ETFs</span><b>${usd(soma)}</b><span>${esc(maior.protocolo)} tem o maior mercado, com ${usd(maior.tvlUsd)}${semTvl ? `. Fora da soma: ${semTvl} sem TVL separado` : ""}</span></div>` : "") +
     `<div><span>Bolsa americana</span><b>${pt}</b><span>${px}</span></div>`;
   for (const [id, campo] of [["#fRede", "rede"], ["#fProt", "protocolo"]]) {
     const s = $(id), v = s.value, ops = [...new Set(D.mercados.map((m) => m[campo]))].sort();
     s.innerHTML = `<option value="">Tod${campo === "rede" ? "a" : "o"}s</option>` + ops.map((o) => `<option>${esc(o)}</option>`).join("");
     s.value = ops.includes(v) ? v : "";
   }
-  listar(); montarSimulador(); pintarRadar();
+  listar(); montarSimulador(); pintarRadar(); pintarSeguranca();
 }
 
 /* mercados */
 function filtrados() {
   const r = $("#fRede").value, p = $("#fProt").value, b = $("#fBusca").value.trim().toUpperCase(), v = $("#fVetados").checked;
-  const o = { livre: (m) => -(m.livreUsd ?? -1), taxa: (m) => m.taxa ?? 9, ltv: (m) => -(m.ltvLiq ?? m.ltvMax ?? 0), garantia: (m) => -(m.garantiaUsd ?? -1) }[$("#fOrdem").value];
+  const pr = { menos: 0, medio: 1, incompleto: 2, maior: 3 };
+  const o = { risco: (m) => (pr[m.risco?.nota] ?? 2) * 1e12 - (m.tvlUsd ?? 0), livre: (m) => -(m.livreUsd ?? -1), taxa: (m) => m.taxa ?? 9, tvl: (m) => -(m.tvlUsd ?? -1), ltv: (m) => -(m.ltvLiq ?? m.ltvMax ?? 0) }[$("#fOrdem").value];
   return D.mercados.filter((m) => (!tipo || m.tipo === tipo) && (!r || m.rede === r) && (!p || m.protocolo === p) && (v || nivel(m) !== "vetado") && (!b || `${m.token} ${m.ticker} ${m.nome}`.toUpperCase().includes(b))).sort((x, y) => o(x) - o(y));
 }
 function listar() {
   const l = filtrados();
   $("#conta").textContent = l.length ? `${l.length} ${l.length === 1 ? "mercado" : "mercados"}. Toque em um para ver detalhes e histórico.` : "";
-  $("#lista").innerHTML = l.length ? `<div class="grade cab" aria-hidden="true"><span>Garantia e onde fica</span><span>Taxa ao ano</span><span>Livre</span><span>Uso</span><span>Limite</span><span>Liquida em</span><span>Acesso</span></div>` +
+  $("#lista").innerHTML = l.length ? `<div class="grade cab" aria-hidden="true"><span>Garantia e onde fica</span><span>Taxa ao ano</span><span>TVL</span><span>Livre para tomar</span><span>Uso</span><span>Limite</span><span>Liquida em</span><span>Risco e acesso</span></div>` +
     l.map((m) => `<details class="item" data-id="${esc(m.id)}"${m.id === aberto ? " open" : ""}><summary class="grade">
       <span class="nome"><b>${esc(m.token)} para ${esc(m.dividaToken)}</b><span>${esc(m.protocolo)}, ${esc(m.rede)}${m.velho ? " (dado antigo)" : ""}</span></span>
       <span class="n"><small>Taxa ao ano</small>${pct(m.taxa)}${m.incentivo ? `<i>−${pct(m.incentivo)} em LISTA</i>` : ""}</span>
-      <span class="n"><small>Livre</small>${usd(m.livreUsd)}</span>
+      <span class="n"><small>TVL</small>${usd(m.tvlUsd)}</span>
+      <span class="n"><small>Livre para tomar</small>${usd(m.livreUsd)}${m.pool === "compartilhado" ? "<i>pool comum</i>" : ""}</span>
       <span class="n${m.uso > 0.9 ? " alto" : ""}"><small>Uso</small>${pct(m.uso, 0)}</span>
       <span class="n"><small>Limite</small>${pct(m.ltvMax, 0)}</span>
       <span class="n"><small>Liquida em</small>${pct(m.ltvLiq, 0)}</span>
-      <span>${selo(m)}</span></summary><div class="corpo"></div></details>`).join("")
+      <span class="selos">${seloNota(m)}${selo(m)}</span></summary><div class="corpo"></div></details>`).join("")
     : `<p class="vazio">${D.mercados.length ? "Nenhum mercado com esses filtros. Tente tirar a rede ou a busca." : "Buscando os mercados pela primeira vez."}</p>`;
   $$("#lista details").forEach((d) => { d.addEventListener("toggle", () => { if (d.open) { aberto = d.dataset.id; detalhar(d); } else if (aberto === d.dataset.id) aberto = null; }); if (d.open) detalhar(d); });
 }
@@ -107,12 +133,19 @@ function detalhar(d) {
   const m = D.mercados.find((x) => x.id === d.dataset.id), c = d.querySelector(".corpo");
   if (!m) return;
   const e = D.emissores[m.emissor] || {};
-  c.innerHTML = `<div><dl>
+  const rk = m.risco || { nota: "incompleto", resumo: "", sinais: [] };
+  c.innerHTML = `<div class="risco"><h3>Avaliação de risco</h3><p>${seloNota(m)} ${esc(rk.resumo)}</p>
+    <ul>${rk.sinais.map((s) => `<li>${seloSinal(s.nivel)}<div><b>${esc(s.t)}</b><span>${esc(s.texto)}</span></div></li>`).join("")}</ul>
+    ${rk.em ? `<p class="suave">Venda medida em ${quando(rk.em)}.</p>` : ""}</div>
+    <div><dl>
     <dt>Emissor</dt><dd>${esc(e.nome)}</dd>
     <dt>Preço ${m.precoEstimado ? "estimado" : "da garantia"}</dt><dd>${m.preco ? `US$ ${nf(2).format(m.preco)}` : "n/d"}</dd>
-    <dt>Garantia depositada</dt><dd>${usd(m.garantiaUsd)}</dd>
+    <dt>TVL</dt><dd>${usd(m.tvlUsd)}</dd>
+    <dt>Garantia depositada</dt><dd>${m.garantiaJuntaUsd ? `${usd(m.garantiaJuntaUsd)} em ${m.garantiaJuntaN} mercados` : usd(m.garantiaUsd)}</dd>
+    <dt>Livre para tomar</dt><dd>${usd(m.livreUsd)}</dd>
     <dt>Já emprestado</dt><dd>${m.dividaUsd === null ? "não separado" : usd(m.dividaUsd)}</dd>
     <dt>Multa na liquidação</dt><dd>${pct(m.penalidade, 1)}</dd></dl>
+    <p class="suave">${m.garantiaJuntaUsd ? "O contrato guarda a garantia de vários mercados deste token junta, então o TVL de cada um não dá para separar." : m.pool === "isolado" ? "TVL aqui é a garantia depositada mais o dinheiro livre." : "TVL aqui é só a garantia depositada neste cofre. O dinheiro livre fica de fora porque serve a vários."}</p>
     <p class="suave">${esc(e.texto)}</p>${m.obs ? `<p class="suave">${esc(m.obs)}</p>` : ""}
     <div class="acoes"><button data-simular>Simular</button><a href="${elo(m.link)}" target="_blank" rel="noopener noreferrer" style="align-self:center">Abrir na ${esc(m.protocolo)}</a></div></div>
     <div class="hist"><p class="suave">Buscando histórico…</p></div>`;
@@ -121,22 +154,24 @@ function detalhar(d) {
   (hist[m.id] ||= api(`historico?id=${encodeURIComponent(m.id)}`)).then((h) => desenharHist(alvo, h)).catch((x) => { delete hist[m.id]; alvo.innerHTML = `<p class="suave">${esc(x.message)}</p>`; });
 }
 function desenharHist(alvo, h) {
-  const series = [["Taxa ao ano", "taxa", (v) => pct(v)], ["Livre para tomar", "livre", (v) => usd(v)]];
+  const series = [["TVL", "tvl", (v) => usd(v)], ["Taxa ao ano", "taxa", (v) => pct(v)], ["Livre para tomar", "livre", (v) => usd(v)]];
+  if (h.pontos.some((x) => Number.isFinite(x.liquida))) series.splice(1, 0, ["Garantia menos dívida", "liquida", (v) => usd(v)]);
   alvo.innerHTML = "";
   for (const [t, k, f] of series) {
     const p = h.pontos.filter((x) => Number.isFinite(x[k]));
     const cx = document.createElement("div");
     cx.innerHTML = `<h3>${t}</h3>`;
     alvo.append(cx);
-    if (p.length < 2) { cx.insertAdjacentHTML("beforeend", `<p class="suave">${p.length ? "Um dia gravado até agora. O gráfico aparece amanhã." : "Este protocolo não publica esse histórico. O painel grava um ponto por dia a partir de hoje."}</p>`); continue; }
+    if (p.length < 2) { cx.insertAdjacentHTML("beforeend", `<p class="suave">${p.length ? "Um dia gravado até agora. O gráfico aparece no segundo dia." : "Este protocolo não publica esse histórico. O painel grava um ponto por dia."}</p>`); continue; }
     grafico(cx, p.map((x) => ({ d: x.d, v: x[k] })), f, t);
   }
+  if (h.origem) alvo.insertAdjacentHTML("beforeend", `<p class="suave">Até 90 dias. Fontes: ${esc(h.origem)} e fotos diárias do painel.</p>`);
   const l = h.pontos.slice(-30).reverse();
-  if (l.length > 1) alvo.insertAdjacentHTML("beforeend", `<details><summary class="suave" style="cursor:pointer">Ver os números</summary><div class="rola"><table><thead><tr><th>Dia</th><th>Taxa</th><th>Livre</th></tr></thead><tbody>${l.map((x) => `<tr><td>${dia(x.d)}</td><td>${pct(x.taxa)}</td><td>${usd(x.livre)}</td></tr>`).join("")}</tbody></table></div></details>`);
+  if (l.length > 1) alvo.insertAdjacentHTML("beforeend", `<details><summary class="suave" style="cursor:pointer">Ver os números</summary><div class="rola"><table><thead><tr><th>Dia</th><th>TVL</th><th>Taxa</th><th>Livre</th></tr></thead><tbody>${l.map((x) => `<tr><td>${dia(x.d)}</td><td>${usd(x.tvl)}</td><td>${pct(x.taxa)}</td><td>${usd(x.livre)}</td></tr>`).join("")}</tbody></table></div></details>`);
 }
 const dia = (d) => d.split("-").reverse().slice(0, 2).join("/");
 function grafico(cx, p, f, nome) {
-  const L = 560, A = 150, e = 74, dr = 12, tp = 10, b = 24;
+  const L = Math.max(280, Math.min(560, cx.clientWidth || 560)), A = 150, e = 74, dr = 12, tp = 10, b = 24;
   const t = p.map((x) => Date.parse(x.d)), x0 = t[0], x1 = t.at(-1);
   let mn = Math.min(...p.map((q) => q.v)), mx = Math.max(...p.map((q) => q.v));
   if (mx - mn < Math.abs(mx) * 0.02) { const m = Math.abs(mx) * 0.1 || 1; mn = Math.max(0, mn - m); mx += m; }
@@ -228,11 +263,20 @@ async function posicao() {
 
 /* radar */
 function pintarRadar() {
-  const { eventos, outros, outrosEm } = D.radar, cl = { entrou: "livre", voltou: "livre", saiu: "vetado", "fora do painel": "condicional" };
-  $("#radar").innerHTML = `<h2>O que mudou</h2><p class="suave">Mercados que entraram ou saíram nos protocolos que o painel lê.${D.pendentes ? ` Ainda faltam ${D.pendentes} tokens da Morpho para identificar, e a varredura continua sozinha.` : ""}</p>
+  const { eventos, outros, outrosEm } = D.radar, cl = { entrou: "livre", voltou: "livre", saiu: "vetado", "risco subiu": "vetado", "fora do painel": "condicional" };
+  $("#radar").innerHTML = `<h2>O que mudou</h2><p class="suave">Mercados que entraram, saíram ou ficaram mais arriscados.${D.pendentes ? ` Ainda faltam ${D.pendentes} tokens da Morpho para identificar, e a varredura continua sozinha.` : ""}</p>
     <ul class="eventos">${eventos.length ? eventos.map((e) => `<li><time>${quando(e.em)}</time><span class="selo ${cl[e.tipo] || ""}">${esc(e.tipo)}</span>${e.link ? `<a href="${elo(e.link)}" target="_blank" rel="noopener noreferrer">${esc(e.texto)}</a>` : `<span>${esc(e.texto)}</span>`}${e.etf && e.tipo !== "início" ? '<span class="selo">ETF</span>' : ""}</li>`).join("") : "<li>Nada registrado ainda.</li>"}</ul>
     <h2>ETFs em outros protocolos</h2><p class="suave">${outrosEm ? `Busca no DefiLlama em ${quando(outrosEm)}. O reconhecimento é pelo símbolo, então pode haver engano. Confira o emissor antes de usar.` : "A primeira busca roda às 9h20 ou às 21h20."}</p>
     ${outros.length ? `<div class="rola"><table><thead><tr><th>Token</th><th>Protocolo</th><th>Rede</th><th>Emissor provável</th><th>Depositado</th></tr></thead><tbody>${outros.map((o) => `<tr><td><a href="${elo(o.link)}" target="_blank" rel="noopener noreferrer">${esc(o.token)}</a></td><td>${esc(o.projeto)}</td><td>${esc(o.rede)}</td><td>${esc(o.emissor)}</td><td>${usd(o.tvl)}</td></tr>`).join("")}</tbody></table></div>` : outrosEm ? "<p>Nenhum achado hoje.</p>" : ""}`;
+}
+
+/* segurança */
+function pintarSeguranca() {
+  const br = (d) => d.split("-").reverse().join("/");
+  $("#fichas").innerHTML = (D.fichas || []).map((f) => `<article class="ficha"><div><h2>${esc(f.nome)}</h2>${seloSinal(f.nivel)}</div><div>
+    <p>${esc(f.texto)}</p><dl class="solto"><dt>Desenho</dt><dd>${esc(f.desenho)}</dd><dt>Código</dt><dd>${esc(f.codigo)}</dd></dl>
+    ${f.incidentes.map((i) => `<p class="suave"><b>${br(i.data)}</b> ${esc(i.texto)}</p>`).join("")}
+    <p class="suave">${f.links.map(([t, u]) => `<a href="${elo(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`).join(", ")}. Pesquisado em ${br(f.pesquisa)}.</p></div></article>`).join("");
 }
 
 /* abas, filtros e carteiras */

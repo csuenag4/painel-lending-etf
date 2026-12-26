@@ -1,6 +1,6 @@
 // GET /api/posicao  lê as posições abertas nas carteiras cadastradas. Só leitura.
 import { exigirSenha, json, ler, buscar, emLotes, num, inteiro } from "../lib/base.mjs";
-import { gql, URL_JUPITER, CABECALHO_JUPITER } from "../lib/fontes.mjs";
+import { gql, URL_JUPITER, CABECALHO_JUPITER, MOOLAH, lerContratos } from "../lib/fontes.mjs";
 
 const montar = (p) => {
   const ltv = p.garantiaUsd > 0 ? p.dividaUsd / p.garantiaUsd : null;
@@ -26,10 +26,6 @@ async function posMorpho(w, mercados, cache) {
 }
 
 // Lista: lê direto do contrato Moolah, que segue o formato da Morpho.
-const MOOLAH = {
-  robinhood: { contrato: "0xE4153Eb04417bE05b8d6B2222E4Cdd8AE674ee76", rpc: "https://rpc.mainnet.chain.robinhood.com", divida: 6 },
-  bsc: { contrato: "0x8F73b65B4caAf64FBA2aF91cC5D4a2A1318E5D8C", rpc: "https://bsc-dataseed.bnbchain.org", divida: 18 },
-};
 const SEL_POSICAO = "0x93c52062", SEL_MERCADO = "0x5c60e39a";
 const palavra = (hex, i) => BigInt("0x" + hex.slice(2 + i * 64, 2 + (i + 1) * 64));
 async function posLista(w, mercados) {
@@ -37,13 +33,7 @@ async function posLista(w, mercados) {
   for (const [rede, c] of Object.entries(MOOLAH)) {
     const ms = mercados.filter((m) => m.id.startsWith(`lista:${rede}:`));
     if (!ms.length) continue;
-    const chamar = async (cargas) => {
-      const r = await buscar(c.rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cargas.map((data, id) => ({ jsonrpc: "2.0", id, method: "eth_call", params: [{ to: c.contrato, data }, "latest"] }))) });
-      const l = Array.isArray(r) ? r : [r];
-      const falha = l.find((x) => x.error);
-      if (falha) throw new Error(`contrato da Lista: ${falha.error.message}`);
-      return cargas.map((_, i) => l.find((x) => x.id === i)?.result);
-    };
+    const chamar = (cargas) => lerContratos(c.rpc, cargas.map((dados) => ({ para: c.contrato, dados })));
     const dono = w.slice(2).toLowerCase().padStart(64, "0");
     const abertas = [];
     for (let i = 0; i < ms.length; i += 40) {
